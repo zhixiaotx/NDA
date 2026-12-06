@@ -6,10 +6,8 @@ on:
       - main
       - master
   schedule:
-    # 1. 每日自动增量更新检查（北京时间凌晨 02:00，即 UTC 18:00）
-    - cron: '0 18 * * *'
-    # 2. 每个月月末自动增量更新与全库核准（每月 28-31 日 UTC 18:00 自动触发）
-    - cron: '0 18 28-31 * *'
+    # 每个月月末的其中一天（28-31日）UTC 00:00:00（即北京时间早上 08:00:00）自动触发增量同步与打包发布
+    - cron: '0 0 28-31 * *'
   workflow_dispatch:
     inputs:
       sync_upstream:
@@ -103,13 +101,13 @@ jobs:
           node-version: 24
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload gh-pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: .
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

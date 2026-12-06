@@ -289,6 +289,11 @@ server {
    - **现象**：`searchCore.ts` 中将候选词条 `PoolEntry` 定义为三元组 `[string, number, number]`，但内部缓存归一化字符串写入第 4 个下标 `c[3]` 时编译报错。
    - **解法**：将 `PoolEntry` 明确定义为四元可选元组 `[string, number, number, string?]`。
 
+7. **坑 7：GitHub Actions 报错找不到 `package-lock.json` 与 Node.js 20 废弃警告**
+   - **现象**：工作流日志报错 `Dependencies lock file is not found... Supported file patterns: package-lock.json`，且 `actions/checkout@v4`、`actions/setup-node@v4` 触发 Node.js 20 废弃警告。
+   - **原因**：仓库默认使用 `bun.lock` 而未提交 `package-lock.json`，若 `setup-node` 开启了 `cache: npm` 会直接失败；同时 GitHub Actions 已将运行环境迁移至 Node 24。
+   - **解法**：① 在 `.github/workflows/deploy.yml` 中移除 `cache: npm` 并改用 `npm install --no-audit --no-fund`；② 将 `actions/checkout` 升级为 `@v5`、`actions/setup-node` 升级为 `@v6`（Node 24），并设置 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"`；③ 推送 `gh-pages` 分支改用原生 `git` 命令代替第三方 Node 20 Action。
+
 ---
 
 ## 七、免责与版权说明

@@ -52,6 +52,7 @@
 | `metadata.json` | 平台元数据 | AI Studio 平台记录应用名称、描述与权限声明的配置文件。 |
 | `.env.example` | 环境变量模板 | 示例配置文件，说明可配置的环境变量（注意不要把真实密钥提交到公开仓库）。 |
 | `.gitignore` | Git 忽略清单 | 告诉 Git 哪些目录不用提交（如 `node_modules`、`dist`、临时日志文件）。 |
+| `.npmrc` | npm 安装配置 | 开启 `legacy-peer-deps=true`，避免 CI/CD 环境下因 `vite@8` 与 `esbuild@^0.25.0` 的可选对等依赖冲突引发安装失败。 |
 | `vercel.json` | Vercel 配置 | 部署到 Vercel 时的构建命令、输出目录（`dist`）和缓存策略配置。 |
 | `netlify.toml` | Netlify 配置 | 部署到 Netlify 时的构建命令、发布目录（`dist`）和前端路由兜底规则。 |
 | `.github/workflows/deploy.yml` | GitHub 工作流 | 自动化机器人脚本：代码推送到 `main` / `master` 后，自动打包并推送到 `gh-pages` 分支，再将 `gh-pages` 分支发布为 GitHub Pages 网站。 |
@@ -292,7 +293,12 @@ server {
 7. **坑 7：GitHub Actions 报错找不到 `package-lock.json` 与 Node.js 20 废弃警告**
    - **现象**：工作流日志报错 `Dependencies lock file is not found... Supported file patterns: package-lock.json`，且 `actions/checkout@v4`、`actions/setup-node@v4` 触发 Node.js 20 废弃警告。
    - **原因**：仓库默认使用 `bun.lock` 而未提交 `package-lock.json`，若 `setup-node` 开启了 `cache: npm` 会直接失败；同时 GitHub Actions 已将运行环境迁移至 Node 24。
-   - **解法**：① 在 `.github/workflows/deploy.yml` 中移除 `cache: npm` 并改用 `npm install --no-audit --no-fund`；② 将 `actions/checkout` 升级为 `@v5`、`actions/setup-node` 升级为 `@v6`（Node 24），并设置 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"`；③ 推送 `gh-pages` 分支改用原生 `git` 命令代替第三方 Node 20 Action。
+   - **解法**：① 在 `.github/workflows/deploy.yml` 中移除 `cache: npm` 并改用 `npm install --legacy-peer-deps --no-audit --no-fund`；② 将 `actions/checkout` 升级为 `@v5`、`actions/setup-node` 升级为 `@v6`（Node 24），并设置 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"`；③ 推送 `gh-pages` 分支改用原生 `git` 命令代替第三方 Node 20 Action。
+
+8. **坑 8：CI/CD 执行 `npm install` 时报 `ERESOLVE` 对等依赖冲突（exit code 1）**
+   - **现象**：本地使用 Bun 环境正常，但推到 GitHub Actions / Vercel / Netlify 执行 `npm install` 时直接退出并返回 `exit code 1`，日志显示 `peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.1` 与 `esbuild@"^0.25.0"` 冲突。
+   - **原因**：Bun 对 `peerOptional` 版本宽松处理，而新版 `npm` 默认将其视为严格冲突阻断安装。
+   - **解法**：在仓库根目录添加 `.npmrc` 并写入 `legacy-peer-deps=true`，同时在 GitHub 工作流安装命令中显式携带 `--legacy-peer-deps`，确保在任意托管平台执行 `npm install` 都能稳定通过。
 
 ---
 

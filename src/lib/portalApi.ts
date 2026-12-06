@@ -313,6 +313,32 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+const API_BASE_KEY = 'drug_portal_api_base';
+
+export function resolveApiBase(): string {
+  try {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const qp = sp.get('api');
+      if (qp !== null) {
+        if (qp === '' || qp === 'off' || qp === 'none') {
+          window.localStorage.removeItem(API_BASE_KEY);
+          return '';
+        }
+        const cleaned = qp.trim().replace(/\/+$/, '');
+        window.localStorage.setItem(API_BASE_KEY, cleaned);
+        return cleaned;
+      }
+      const saved = window.localStorage.getItem(API_BASE_KEY);
+      if (saved) return saved.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore storage/url errors
+  }
+  const envBase = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE || '';
+  return envBase.trim().replace(/\/+$/, '');
+}
+
 async function apiGet<T>(path: string, staticFallback: () => Promise<T>, retried = false): Promise<T> {
   if (staticMode === true) {
     return staticFallback();
@@ -351,6 +377,27 @@ async function apiGet<T>(path: string, staticFallback: () => Promise<T>, retried
     staticMode = true;
     return staticFallback();
   }
+}
+
+async function apiGetWithProxy<T>(
+  apiPath: string,
+  staticFallback: () => Promise<T>
+): Promise<T> {
+  const base = resolveApiBase();
+  if (base) {
+    try {
+      const res = await fetch(`${base}/${apiPath.replace(/^\.?\//, '')}`, {
+        headers: { Accept: 'application/json', 'X-Api-Token': apiToken },
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        return (await res.json()) as T;
+      }
+    } catch {
+      // Fall through to local/static handling
+    }
+  }
+  return apiGet<T>(apiPath, staticFallback);
 }
 
 async function staticList(params: Record<string, string | number | undefined>): Promise<ListResponse> {
@@ -469,10 +516,12 @@ async function staticItem(id: string): Promise<ItemDetail> {
   ]);
   if (cache[id]) {
     const cached = cache[id];
-    if (cached.link) return cached;
+    const resolvedLink =
+      links[id] || cached.link || buildOfficialFallbackLink(cached.o || cached.c, cached.t, cached.w);
+    if (resolvedLink === cached.link) return cached;
     return {
       ...cached,
-      link: links[id] || buildOfficialFallbackLink(cached.o || cached.c, cached.t, cached.w),
+      link: resolvedLink,
     };
   }
   for (const sec of catalogSecs) {
@@ -510,9 +559,10 @@ async function staticFind(params: Record<string, string | number | undefined>): 
   if (!q) {
     return { q: '', total: 0, page: 1, pages: 1, ps, terms: [], hits: [], ndoc: 8165, mode: 'fulltext' };
   }
-  const [catalogSecs, cache, lm] = await Promise.all([
+  const [catalogSecs, cache, links, lm] = await Promise.all([
     getStaticCatalog(),
     getStaticItemsCache(),
+    getStaticLinks(),
     getStaticLocalmap(),
   ]);
   const terms: string[] = [];
@@ -580,7 +630,7 @@ async function staticFind(params: Record<string, string | number | undefined>): 
       o: item.o || '',
       sec: item.sec || '',
       ch: item.ch || '',
-      link: (cache[item.i]?.link as string) || '',
+      link: links[item.i] || (cache[item.i]?.link as string) || '',
       s: item.s || '',
       g: item.g || '',
       row: item.row || 0,
@@ -645,8 +695,17 @@ export const PortalAPI = {
       const all = await staticCache.graphSecs;
       return all[name] || { name, total: 0, items: [], refs: [], cross: [], linked: [] };
     }),
-  item: (id: string) =>
-    apiGet<ItemDetail>(`./api/item/${encodeURIComponent(id)}`, () => staticItem(id)),
+  item: async (id: string) => {
+    const [detail, links] = await Promise.all([
+      apiGetWithProxy<ItemDetail>(`./api/item/${encodeURIComponent(id)}`, () => staticItem(id)),
+      getStaticLinks(),
+    ]);
+    const localLink = links[id];
+    if (localLink && detail.link !== localLink) {
+      return { ...detail, link: localLink };
+    }
+    return detail;
+  },
   list: (params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -654,12 +713,25 @@ export const PortalAPI = {
     });
     return apiGet<ListResponse>(`./api/list?${q.toString()}`, () => staticList(params));
   },
-  find: (params: Record<string, string | number | undefined>) => {
+  find: async (params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== '' && v !== undefined && v !== null) q.set(k, String(v));
     });
-    return apiGet<FindResponse>(`./api/find?${q.toString()}`, () => staticFind(params));
+    const [res, links] = await Promise.all([
+      apiGetWithProxy<FindResponse>(`./api/find?${q.toString()}`, () => staticFind(params)),
+      getStaticLinks(),
+    ]);
+    if (Array.isArray(res.hits) && res.hits.length > 0) {
+      return {
+        ...res,
+        hits: res.hits.map((hit) => ({
+          ...hit,
+          link: links[hit.i] || hit.link || '',
+        })),
+      };
+    }
+    return res;
   },
   uiv2: async (): Promise<Uiv2Data> => {
     const res = await fetch('./data/uiv2.json');

@@ -257,7 +257,7 @@ function localFulltextSearch(q: string, page: number, ps: number) {
       o: item.o || '',
       sec: item.sec || '',
       ch: item.ch || '',
-      link: (itemsCache[item.i]?.link as string) || '',
+      link: linksData[item.i] || (itemsCache[item.i]?.link as string) || '',
       s: item.s || '',
       g: item.g || '',
       row: item.row || 0,
@@ -274,8 +274,37 @@ function localFulltextSearch(q: string, page: number, ps: number) {
 async function startServer() {
   const app = express();
 
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Api-Token');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/token', (_req, res) => {
     res.json({ token: 'local-portal-token' });
+  });
+
+  app.get('/api/sync/check', async (_req, res) => {
+    try {
+      const upStats = await fetchUpstreamJson('/api/stats');
+      const upLatest = await fetchUpstreamJson('/api/latest?n=10');
+      const localCount = allItems.length;
+      const upCount = (upStats && (typeof upStats.rows === 'number' ? upStats.rows : (typeof upStats.total === 'number' ? upStats.total : localCount))) || localCount;
+      const upLatestDate = (upLatest && Array.isArray(upLatest.items) && (upLatest.items[0] as Record<string, string>)?.d) || '';
+      res.json({
+        synced: upCount === localCount,
+        localCount,
+        upstreamCount: upCount,
+        upstreamLatestDate: upLatestDate,
+      });
+    } catch {
+      res.json({ synced: true, localCount: allItems.length, upstreamCount: allItems.length });
+    }
   });
 
   app.get('/api/stats', (_req, res) => {
@@ -437,14 +466,17 @@ async function startServer() {
       return;
     }
     if (itemsCache[id]) {
-      res.json(itemsCache[id]);
+      const cached = itemsCache[id];
+      const prefLink = linksData[id] || (typeof cached.link === 'string' ? cached.link : '');
+      res.json(prefLink === cached.link ? cached : { ...cached, link: prefLink });
       return;
     }
     const upstream = await fetchUpstreamJson(`/api/item/${encodeURIComponent(id)}`);
     if (upstream && upstream.i) {
       itemsCache[id] = upstream;
       persistItemsCache();
-      res.json(upstream);
+      const prefLink = linksData[id] || (typeof upstream.link === 'string' ? upstream.link : '');
+      res.json(prefLink === upstream.link ? upstream : { ...upstream, link: prefLink });
       return;
     }
     const fallback = buildFallbackItem(id);
@@ -466,7 +498,15 @@ async function startServer() {
     const qs = new URLSearchParams({ q, page: String(page), ps: String(ps) });
     const upstream = await fetchUpstreamJson(`/api/find?${qs.toString()}`);
     if (upstream && Array.isArray(upstream.hits)) {
-      res.json(upstream);
+      res.json({
+        ...upstream,
+        hits: upstream.hits.map((h) => {
+          const hit = h as Record<string, unknown>;
+          const id = String(hit.i || '');
+          const localLink = id ? linksData[id] : '';
+          return localLink ? { ...hit, link: localLink } : hit;
+        }),
+      });
       return;
     }
     res.json(localFulltextSearch(q, page, ps));

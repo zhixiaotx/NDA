@@ -29,7 +29,11 @@ export default defineConfig(() => {
           const srcData = path.resolve(__dirname, 'data');
           const distPortalData = path.resolve(distDir, 'data/portal');
           if (fs.existsSync(distDir) && fs.existsSync(srcData)) {
-            fs.cpSync(srcData, distPortalData, {recursive: true, force: true});
+            fs.cpSync(srcData, distPortalData, {
+              recursive: true,
+              force: true,
+              filter: (src) => !path.basename(src).startsWith('.'),
+            });
           }
         },
       },

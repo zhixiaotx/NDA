@@ -232,8 +232,41 @@ const staticCache: {
   graphSecs?: Promise<Record<string, SecGraphData>>;
   catalog?: Promise<StaticCatalogSec[]>;
   itemsCache?: Promise<Record<string, ItemDetail>>;
+  links?: Promise<Record<string, string>>;
   localmap?: Promise<LocalMapData>;
 } = {};
+
+export function buildOfficialFallbackLink(org?: string, title?: string, docNo?: string): string {
+  const o = String(org || '');
+  const rawQ = String(docNo || title || '')
+    .replace(/[《》【】（）()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanTitle = String(title || '')
+    .replace(/[《》]/g, '')
+    .trim()
+    .slice(0, 60);
+  const qt = encodeURIComponent(cleanTitle || rawQ);
+
+  if (o.includes('药审中心') || o.includes('CDE')) {
+    return String(title || '').includes('指导原则')
+      ? 'https://www.cde.org.cn/zdyz/listpage/9cd8db3b7530c6fa0c86485e563f93c7'
+      : 'https://www.cde.org.cn/main/news/listpage/2f78f372d351d6851af7431c7710a7bf';
+  }
+  if (o.includes('国务院')) {
+    return `https://sousuo.www.gov.cn/sousuo/search.shtml?code=17da70961a7&searchWord=${qt}`;
+  }
+  if (o.includes('卫生健康')) return 'https://www.nhc.gov.cn/';
+  if (o.includes('医保局')) return 'https://www.nhsa.gov.cn/';
+  if (o.includes('检定研究院') || o.includes('中检院')) return 'https://www.nifdc.org.cn/';
+  if (o.includes('药典')) return 'https://www.chp.org.cn/';
+  if (o.includes('核查中心')) return 'https://www.cfdi.org.cn/';
+  if (o.includes('评价中心')) return 'https://www.cdr-adr.org.cn/';
+  if (o.includes('市场监管')) return 'https://www.samr.gov.cn/';
+  if (o.includes('中医药')) return 'https://www.natcm.gov.cn/';
+  if (o.includes('人大')) return 'https://flk.npc.gov.cn/';
+  return `https://www.nmpa.gov.cn/so/s?qt=${qt}`;
+}
 
 function fetchStaticJson<T>(relPath: string): Promise<T> {
   return fetch(relPath).then(async (res) => {
@@ -256,6 +289,15 @@ function getStaticItemsCache(): Promise<Record<string, ItemDetail>> {
     ).catch(() => ({}));
   }
   return staticCache.itemsCache;
+}
+
+function getStaticLinks(): Promise<Record<string, string>> {
+  if (!staticCache.links) {
+    staticCache.links = fetchStaticJson<Record<string, string>>('./data/portal/links.json').catch(
+      () => ({})
+    );
+  }
+  return staticCache.links;
 }
 
 function getStaticLocalmap(): Promise<LocalMapData> {
@@ -419,16 +461,25 @@ async function staticList(params: Record<string, string | number | undefined>): 
 }
 
 async function staticItem(id: string): Promise<ItemDetail> {
-  const [cache, catalogSecs, lm] = await Promise.all([
+  const [cache, links, catalogSecs, lm] = await Promise.all([
     getStaticItemsCache(),
+    getStaticLinks(),
     getStaticCatalog(),
     getStaticLocalmap(),
   ]);
-  if (cache[id]) return cache[id];
+  if (cache[id]) {
+    const cached = cache[id];
+    if (cached.link) return cached;
+    return {
+      ...cached,
+      link: links[id] || buildOfficialFallbackLink(cached.o || cached.c, cached.t, cached.w),
+    };
+  }
   for (const sec of catalogSecs) {
     const it = sec.items.find((x) => x.i === id);
     if (it) {
       const attMap = (lm.A && lm.A[id]) || {};
+      const resolvedLink = links[id] || buildOfficialFallbackLink(it.o, it.t, it.w);
       return {
         i: it.i,
         t: it.t,
@@ -441,7 +492,7 @@ async function staticItem(id: string): Promise<ItemDetail> {
         c: it.o || '',
         k: it.k || '其他',
         w: it.w || '',
-        link: '',
+        link: resolvedLink,
         row: it.row || 0,
         src: it.o || '',
         sum: it.rel || '',

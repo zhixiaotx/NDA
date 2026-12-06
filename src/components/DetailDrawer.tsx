@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { lfDir, lfEnc, lfRaw, lfUrl } from '../lib/portalApi';
+import { buildOfficialFallbackLink, lfDir, lfEnc, lfRaw, lfUrl } from '../lib/portalApi';
 import type { AttachmentItem, ItemDetail, LocalMapData } from '../types/portal';
 
 interface DetailDrawerProps {
@@ -140,16 +140,20 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                   <td>小节</td>
                   <td>{item.sec || '—'}</td>
                 </tr>
-                {item.link ? (
-                  <tr>
-                    <td>官方链接</td>
-                    <td>
-                      <a href={item.link} target="_blank" rel="noopener noreferrer">
-                        {item.link}
-                      </a>
-                    </td>
-                  </tr>
-                ) : null}
+                {(() => {
+                  const officialHref =
+                    item.link || buildOfficialFallbackLink(item.o || item.c, item.t, item.w);
+                  return (
+                    <tr>
+                      <td>官方链接</td>
+                      <td>
+                        <a href={officialHref} target="_blank" rel="noopener noreferrer">
+                          {officialHref}
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })()}
                 {localEntry ? (
                   <tr>
                     <td>本机文件</td>

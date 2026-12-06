@@ -55,6 +55,7 @@ const graphSecsData = readJson<Record<string, unknown>>(path.join(DATA_DIR, 'gra
 const catalogSecs = readJson<CatalogSection[]>(path.join(DATA_DIR, 'catalog.json'), []);
 const itemsCachePath = path.join(DATA_DIR, 'items_cache.json');
 const itemsCache = readJson<Record<string, Record<string, unknown>>>(itemsCachePath, {});
+const linksData = readJson<Record<string, string>>(path.join(DATA_DIR, 'links.json'), {});
 const localmap = readJson<{
   L?: Record<string, { r?: string; m?: string }>;
   A?: Record<string, Record<string, string>>;
@@ -134,6 +135,35 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function buildOfficialFallbackLink(org?: string, title?: string, docNo?: string): string {
+  const o = String(org || '');
+  const cleanTitle = String(title || '')
+    .replace(/[《》]/g, '')
+    .trim()
+    .slice(0, 60);
+  const rawQ = String(docNo || cleanTitle || '').trim();
+  const qt = encodeURIComponent(cleanTitle || rawQ);
+
+  if (o.includes('药审中心') || o.includes('CDE')) {
+    return String(title || '').includes('指导原则')
+      ? 'https://www.cde.org.cn/zdyz/listpage/9cd8db3b7530c6fa0c86485e563f93c7'
+      : 'https://www.cde.org.cn/main/news/listpage/2f78f372d351d6851af7431c7710a7bf';
+  }
+  if (o.includes('国务院')) {
+    return `https://sousuo.www.gov.cn/sousuo/search.shtml?code=17da70961a7&searchWord=${qt}`;
+  }
+  if (o.includes('卫生健康')) return 'https://www.nhc.gov.cn/';
+  if (o.includes('医保局')) return 'https://www.nhsa.gov.cn/';
+  if (o.includes('检定研究院') || o.includes('中检院')) return 'https://www.nifdc.org.cn/';
+  if (o.includes('药典')) return 'https://www.chp.org.cn/';
+  if (o.includes('核查中心')) return 'https://www.cfdi.org.cn/';
+  if (o.includes('评价中心')) return 'https://www.cdr-adr.org.cn/';
+  if (o.includes('市场监管')) return 'https://www.samr.gov.cn/';
+  if (o.includes('中医药')) return 'https://www.natcm.gov.cn/';
+  if (o.includes('人大')) return 'https://flk.npc.gov.cn/';
+  return `https://www.nmpa.gov.cn/so/s?qt=${qt}`;
+}
+
 function buildFallbackItem(id: string): Record<string, unknown> | null {
   const it = itemById.get(id);
   if (!it) return null;
@@ -151,7 +181,7 @@ function buildFallbackItem(id: string): Record<string, unknown> | null {
     c: it.o || '',
     k: it.k || '其他',
     w: it.w || '',
-    link: '',
+    link: linksData[id] || buildOfficialFallbackLink(it.o, it.t, it.w),
     row: it.row || 0,
     src: it.o || '',
     sum: it.rel || '',

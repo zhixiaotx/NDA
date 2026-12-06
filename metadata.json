@@ -1,0 +1,6 @@
+{
+  "name": "中国药品法规索引",
+  "description": "中国药品法规索引门户 · 全量 4,011 条法规、章节发散导图、关联网络图谱与 CDE 共性问题汇编。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

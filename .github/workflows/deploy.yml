@@ -97,6 +97,11 @@ jobs:
         with:
           ref: gh-pages
 
+      - name: Setup Node.js 24 for Pages
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

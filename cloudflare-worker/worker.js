@@ -1,8 +1,9 @@
 /**
- * Cloudflare Worker CORS Proxy for Static Deployments (GitHub Pages / Netlify / 虚拟主机)
+ * Cloudflare Worker (支持 Static Assets 同域部署 与 纯 CORS 代理双模式)
  *
- * 部署后即可让纯静态站直连拉取每条法规的 1-to-1 官方原文链接、完整内容说明、官方附件与全文检索。
- * 免费额度：Cloudflare Workers 每日免费 100,000 次请求。
+ * 1. 若同时托管前端静态资源 (env.ASSETS)：静态文件直接透传，未知 /api/* 路由返回 404，
+ *    使前端自动读取 dist/data/portal/*.json 中的 4,680 条离线全量数据。
+ * 2. /api/item/:id 与 /api/find 可按需代理至源站（也可由前端静态缓存兜底）。
  */
 
 const UPSTREAM_BASE = 'https://drug-regulation-portal.app.workbuddy.host';
@@ -36,13 +37,23 @@ async function getToken(force = false) {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (!path.startsWith('/api/')) {
+      if (env && env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      return new Response(JSON.stringify({ ok: true, service: 'drug-portal-cors-proxy' }), {
+        status: 200,
+        headers: corsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+      });
+    }
 
     if (path === '/api/token') {
       const tk = await getToken(true);
@@ -53,8 +64,8 @@ export default {
     }
 
     if (!path.startsWith('/api/item/') && path !== '/api/find') {
-      return new Response(JSON.stringify({ ok: true, service: 'drug-portal-cors-proxy' }), {
-        status: 200,
+      return new Response(JSON.stringify({ error: 'not_found' }), {
+        status: 404,
         headers: corsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
       });
     }

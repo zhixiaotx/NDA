@@ -306,20 +306,26 @@ npm run preview
 
 ---
 
-### 2. Cloudflare Pages 部署
+### 2. Cloudflare Pages / Cloudflare Workers 部署
 
-Cloudflare Pages 提供全球顶级 CDN 加速，国内访问速度极快且完全免费：
+Cloudflare 提供 **Pages** 和 **Workers（Static Assets）** 两种免费全球加速方案，国内访问速度极快：
 
-#### 方式 A：关联 GitHub 自动持续集成（推荐）
+#### 方式 A：Cloudflare Pages（推荐纯静态托管）
 1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 点击左侧 **Workers & Pages** → **Create** → **Pages** → **Connect to Git**。
-2. 选择你的 GitHub 仓库，配置如下：
+2. 选择你的 Git 仓库，配置如下：
    - **Framework preset（框架预设）**：选择 `Vite`（或保持 `None`）
    - **Build command（构建命令）**：`npm run build`
    - **Build output directory（输出目录）**：`dist`
    - **Environment variables（环境变量）**：添加 `NODE_VERSION` = `22`
 3. 点击 **Save and Deploy**，约 1 分钟后即可获得专属 `*.pages.dev` 域名。
 
-#### 方式 B：本地直接上传（无需 Git）
+#### 方式 B：Cloudflare Workers（`*.workers.dev` 同域托管静态资源 + 代理）
+如果你在 Cloudflare Workers 中绑定静态资源目录部署：
+1. **Build command（构建命令）**：`npm run build`
+2. **Static Assets 目录**：`dist`
+3. **Worker 入口脚本**：`cloudflare-worker/worker.js`（已内置 `env.ASSETS` 静态资源透传与 404 静态回退处理，不会再拦截 `./data/portal/*.json` 离线数据加载）。
+
+#### 方式 C：本地直接上传（无需 Git）
 ```bash
 npm run build
 npx wrangler pages deploy dist --project-name drug-portal

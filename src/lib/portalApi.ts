@@ -339,7 +339,20 @@ export function resolveApiBase(): string {
   return envBase.trim().replace(/\/+$/, '');
 }
 
-async function apiGet<T>(path: string, staticFallback: () => Promise<T>, retried = false): Promise<T> {
+function isValidApiPayload<T>(data: unknown, validate?: (d: T) => boolean): data is T {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const obj = data as Record<string, unknown>;
+  if (obj.service === 'drug-portal-cors-proxy' || obj.error) return false;
+  if (validate && !validate(data as T)) return false;
+  return true;
+}
+
+async function apiGet<T>(
+  path: string,
+  staticFallback: () => Promise<T>,
+  retried = false,
+  validate?: (d: T) => boolean
+): Promise<T> {
   if (staticMode === true) {
     return staticFallback();
   }
@@ -355,23 +368,32 @@ async function apiGet<T>(path: string, staticFallback: () => Promise<T>, retried
         const tkJson = (await tkRes.json()) as { token?: string };
         if (tkJson.token) {
           apiToken = tkJson.token;
-          return apiGet<T>(path, staticFallback, true);
+          return apiGet<T>(path, staticFallback, true, validate);
         }
       }
     }
     if (res.status === 429) {
-      const e = new ApiError('rate');
-      e.rate = true;
-      e.retry = Number(res.headers.get('Retry-After')) || 60;
-      throw e;
+      try {
+        return await staticFallback();
+      } catch {
+        const e = new ApiError('rate');
+        e.rate = true;
+        e.retry = Number(res.headers.get('Retry-After')) || 60;
+        throw e;
+      }
     }
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) {
       staticMode = true;
       return staticFallback();
     }
+    const json = (await res.json()) as unknown;
+    if (!isValidApiPayload<T>(json, validate)) {
+      staticMode = true;
+      return staticFallback();
+    }
     staticMode = false;
-    return (await res.json()) as T;
+    return json;
   } catch (err) {
     if (err instanceof ApiError && err.rate) throw err;
     staticMode = true;
@@ -381,7 +403,8 @@ async function apiGet<T>(path: string, staticFallback: () => Promise<T>, retried
 
 async function apiGetWithProxy<T>(
   apiPath: string,
-  staticFallback: () => Promise<T>
+  staticFallback: () => Promise<T>,
+  validate?: (d: T) => boolean
 ): Promise<T> {
   const base = resolveApiBase();
   if (base) {
@@ -391,13 +414,16 @@ async function apiGetWithProxy<T>(
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
-        return (await res.json()) as T;
+        const json = (await res.json()) as unknown;
+        if (isValidApiPayload<T>(json, validate)) {
+          return json;
+        }
       }
     } catch {
       // Fall through to local/static handling
     }
   }
-  return apiGet<T>(apiPath, staticFallback);
+  return apiGet<T>(apiPath, staticFallback, false, validate);
 }
 
 async function staticList(params: Record<string, string | number | undefined>): Promise<ListResponse> {
@@ -646,58 +672,97 @@ async function staticFind(params: Record<string, string | number | undefined>): 
 
 export const PortalAPI = {
   stats: () =>
-    apiGet<StatsData>('./api/stats', () => {
-      if (!staticCache.stats) staticCache.stats = fetchStaticJson<StatsData>('./data/portal/stats.json');
-      return staticCache.stats;
-    }),
+    apiGet<StatsData>(
+      './api/stats',
+      () => {
+        if (!staticCache.stats) staticCache.stats = fetchStaticJson<StatsData>('./data/portal/stats.json');
+        return staticCache.stats;
+      },
+      false,
+      (d) => typeof d.total === 'number' && typeof d.rows === 'number'
+    ),
   tree: () =>
-    apiGet<TreeData>('./api/tree', () => {
-      if (!staticCache.tree) staticCache.tree = fetchStaticJson<TreeData>('./data/portal/tree.json');
-      return staticCache.tree;
-    }),
+    apiGet<TreeData>(
+      './api/tree',
+      () => {
+        if (!staticCache.tree) staticCache.tree = fetchStaticJson<TreeData>('./data/portal/tree.json');
+        return staticCache.tree;
+      },
+      false,
+      (d) => Array.isArray(d.chapters)
+    ),
   sugpool: () =>
-    apiGet<{ pool: PoolEntry[] }>('./api/sugpool', () => {
-      if (!staticCache.sugpool) {
-        staticCache.sugpool = fetchStaticJson<{ pool: PoolEntry[] }>('./data/portal/sugpool.json');
-      }
-      return staticCache.sugpool;
-    }),
+    apiGet<{ pool: PoolEntry[] }>(
+      './api/sugpool',
+      () => {
+        if (!staticCache.sugpool) {
+          staticCache.sugpool = fetchStaticJson<{ pool: PoolEntry[] }>('./data/portal/sugpool.json');
+        }
+        return staticCache.sugpool;
+      },
+      false,
+      (d) => Array.isArray(d.pool)
+    ),
   graph: () =>
-    apiGet<GraphData>('./api/graph', () => {
-      if (!staticCache.graph) staticCache.graph = fetchStaticJson<GraphData>('./data/portal/graph.json');
-      return staticCache.graph;
-    }),
+    apiGet<GraphData>(
+      './api/graph',
+      () => {
+        if (!staticCache.graph) staticCache.graph = fetchStaticJson<GraphData>('./data/portal/graph.json');
+        return staticCache.graph;
+      },
+      false,
+      (d) => Array.isArray(d.secs)
+    ),
   latest: (n = 20) =>
-    apiGet<{ items: LatestItem[] }>(`./api/latest?n=${n}`, async () => {
-      if (!staticCache.latest) {
-        staticCache.latest = fetchStaticJson<{ items: LatestItem[] }>('./data/portal/latest.json');
-      }
-      const d = await staticCache.latest;
-      return { items: (d.items || []).slice(0, n) };
-    }),
+    apiGet<{ items: LatestItem[] }>(
+      `./api/latest?n=${n}`,
+      async () => {
+        if (!staticCache.latest) {
+          staticCache.latest = fetchStaticJson<{ items: LatestItem[] }>('./data/portal/latest.json');
+        }
+        const d = await staticCache.latest;
+        return { items: (d.items || []).slice(0, n) };
+      },
+      false,
+      (d) => Array.isArray(d.items)
+    ),
   chapter: (name: string) =>
-    apiGet<ChapterGraphData>(`./api/chapter?name=${encodeURIComponent(name)}`, async () => {
-      if (!staticCache.chapters) {
-        staticCache.chapters = fetchStaticJson<Record<string, ChapterGraphData>>(
-          './data/portal/chapters.json'
-        );
-      }
-      const all = await staticCache.chapters;
-      return all[name] || { name, secs: [], partners: [], edges: [], cold: [] };
-    }),
+    apiGet<ChapterGraphData>(
+      `./api/chapter?name=${encodeURIComponent(name)}`,
+      async () => {
+        if (!staticCache.chapters) {
+          staticCache.chapters = fetchStaticJson<Record<string, ChapterGraphData>>(
+            './data/portal/chapters.json'
+          );
+        }
+        const all = await staticCache.chapters;
+        return all[name] || { name, secs: [], partners: [], edges: [], cold: [] };
+      },
+      false,
+      (d) => Array.isArray(d.secs)
+    ),
   sec: (name: string) =>
-    apiGet<SecGraphData>(`./api/sec?name=${encodeURIComponent(name)}`, async () => {
-      if (!staticCache.graphSecs) {
-        staticCache.graphSecs = fetchStaticJson<Record<string, SecGraphData>>(
-          './data/portal/graph_secs.json'
-        );
-      }
-      const all = await staticCache.graphSecs;
-      return all[name] || { name, total: 0, items: [], refs: [], cross: [], linked: [] };
-    }),
+    apiGet<SecGraphData>(
+      `./api/sec?name=${encodeURIComponent(name)}`,
+      async () => {
+        if (!staticCache.graphSecs) {
+          staticCache.graphSecs = fetchStaticJson<Record<string, SecGraphData>>(
+            './data/portal/graph_secs.json'
+          );
+        }
+        const all = await staticCache.graphSecs;
+        return all[name] || { name, total: 0, items: [], refs: [], cross: [], linked: [] };
+      },
+      false,
+      (d) => Array.isArray(d.items)
+    ),
   item: async (id: string) => {
     const [detail, links] = await Promise.all([
-      apiGetWithProxy<ItemDetail>(`./api/item/${encodeURIComponent(id)}`, () => staticItem(id)),
+      apiGetWithProxy<ItemDetail>(
+        `./api/item/${encodeURIComponent(id)}`,
+        () => staticItem(id),
+        (d) => typeof d.t === 'string' || typeof d.i === 'string'
+      ),
       getStaticLinks(),
     ]);
     const localLink = links[id];
@@ -711,7 +776,12 @@ export const PortalAPI = {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== '' && v !== undefined && v !== null) q.set(k, String(v));
     });
-    return apiGet<ListResponse>(`./api/list?${q.toString()}`, () => staticList(params));
+    return apiGet<ListResponse>(
+      `./api/list?${q.toString()}`,
+      () => staticList(params),
+      false,
+      (d) => Array.isArray(d.secs)
+    );
   },
   find: async (params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams();
@@ -719,7 +789,11 @@ export const PortalAPI = {
       if (v !== '' && v !== undefined && v !== null) q.set(k, String(v));
     });
     const [res, links] = await Promise.all([
-      apiGetWithProxy<FindResponse>(`./api/find?${q.toString()}`, () => staticFind(params)),
+      apiGetWithProxy<FindResponse>(
+        `./api/find?${q.toString()}`,
+        () => staticFind(params),
+        (d) => Array.isArray(d.hits)
+      ),
       getStaticLinks(),
     ]);
     if (Array.isArray(res.hits) && res.hits.length > 0) {
